@@ -1,0 +1,20 @@
+# 다시, 우리 — 재회 타로 & 카톡 분석
+# https://dasiuri.github.io/ticket-monitor/
+
+User-agent: *
+Allow: /
+Disallow: /404.html
+
+# 이미지·검색 미리보기 허용
+User-agent: Googlebot-Image
+Allow: /
+
+# 네이버 검색 수집
+User-agent: Yeti
+Allow: /
+
+# 다음 검색 수집
+User-agent: Daumoa
+Allow: /
+
+Sitemap: https://dasiuri.github.io/ticket-monitor/sitemap.xml

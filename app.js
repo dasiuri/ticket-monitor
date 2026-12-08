@@ -29,6 +29,14 @@
     set(k, v) { try { sessionStorage.setItem(k, JSON.stringify(v)); } catch (e) {} }
   };
 
+  /* ---------------- v2 constants ---------------- */
+  const CANON = 'https://dasiuri.github.io/ticket-monitor/';
+  const UA = (typeof navigator !== 'undefined' && navigator.userAgent) || '';
+  const IS_INAPP = /KAKAOTALK|NAVER|YouTube|Instagram|FBAN|FBAV|Line\//i.test(UA);
+  const REDUCED = !!(window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches);
+  const SHARE_TITLE = '다시, 우리 · 재회 리딩';
+  let currentView = 'input';
+
   /* ---------------- constants ---------------- */
   const REASONS = ['권태기', '잦은 다툼', '잠수·회피', '오해·서운함'];
   const GAPS = ['1주 이내', '1개월', '3개월', '6개월 이상'];
@@ -351,13 +359,13 @@
   }
 
   function syncChips() {
-    $$('#reasonChips .chip').forEach((c) => c.classList.toggle('is-on', c.getAttribute('data-v') === state.reason));
-    $$('#gapChips .chip').forEach((c) => c.classList.toggle('is-on', c.getAttribute('data-v') === state.gap));
-    $$('#timeChips .chip').forEach((c) => c.classList.toggle('is-on', c.getAttribute('data-v') === state.time));
+    $$('#reasonChips .chip').forEach((c) => { const on = c.getAttribute('data-v') === state.reason; c.classList.toggle('is-on', on); c.setAttribute('aria-pressed', on ? 'true' : 'false'); });
+    $$('#gapChips .chip').forEach((c) => { const on = c.getAttribute('data-v') === state.gap; c.classList.toggle('is-on', on); c.setAttribute('aria-pressed', on ? 'true' : 'false'); });
+    $$('#timeChips .chip').forEach((c) => { const on = c.getAttribute('data-v') === state.time; c.classList.toggle('is-on', on); c.setAttribute('aria-pressed', on ? 'true' : 'false'); });
   }
   function syncTypes() {
-    $$('#meTypes .atype').forEach((c) => c.classList.toggle('is-on', c.getAttribute('data-k') === state.meType));
-    $$('#exTypes .atype').forEach((c) => c.classList.toggle('is-on', c.getAttribute('data-k') === state.exType));
+    $$('#meTypes .atype').forEach((c) => { const on = c.getAttribute('data-k') === state.meType; c.classList.toggle('is-on', on); c.setAttribute('aria-pressed', on ? 'true' : 'false'); });
+    $$('#exTypes .atype').forEach((c) => { const on = c.getAttribute('data-k') === state.exType; c.classList.toggle('is-on', on); c.setAttribute('aria-pressed', on ? 'true' : 'false'); });
     $('#exTypeNote').textContent = state.exType ? ATYPES[state.exType].en : '';
   }
   function syncForm() {
@@ -374,7 +382,59 @@
     syncTypes();
   }
 
-  function saveDraft() { sget.set('rt.v1.draft', state); }
+  function saveDraft() {
+    sget.set('rt.v1.draft', state);
+    updateReadiness();
+  }
+
+  /* ============================================================
+     진행 표시 (완료율)
+     ============================================================ */
+  function readinessData() {
+    const items = [
+      { k: 'meBirth', ok: !!state.meBirth, label: '나의 생일' },
+      { k: 'exBirth', ok: !!state.noEx || !!state.exBirth, label: '전남친 생일' },
+      { k: 'reason', ok: !!state.reason, label: '이별 사유' },
+      { k: 'gap', ok: !!state.gap, label: '헤어진 기간' },
+      { k: 'meType', ok: !!state.meType, label: '나의 애착유형' },
+      { k: 'exType', ok: !!state.exType, label: '전남친 애착유형' },
+      { k: 'msg', ok: !!(state.msg || '').trim(), label: '마지막 카톡' }
+    ];
+    const missing = items.filter(function (i) { return !i.ok; }).map(function (i) { return i.label; });
+    return {
+      done: items.length - missing.length,
+      total: items.length,
+      missing: missing,
+      groups: {
+        birth: items[0].ok && items[1].ok,
+        breakup: items[2].ok && items[3].ok,
+        attach: items[4].ok && items[5].ok,
+        msg: items[6].ok
+      }
+    };
+  }
+
+  function updateReadiness() {
+    const d = readinessData();
+    const pct = Math.round((d.done / d.total) * 100);
+    const bar = $('#readinessBar');
+    if (bar) bar.style.width = pct + '%';
+    const txt = $('#readinessText');
+    if (txt) txt.textContent = '필수 ' + d.total + '개 중 ' + d.done + '개 입력';
+    const hint = $('#readinessHint');
+    if (hint) {
+      if (d.done === d.total) hint.textContent = '좋아요, 카드를 뽑을 준비가 됐어요';
+      else hint.textContent = '남은 것: ' + d.missing.slice(0, 2).join(', ') + (d.missing.length > 2 ? ' 외 ' + (d.missing.length - 2) : '');
+    }
+    const box = $('#readiness');
+    if (box) box.classList.toggle('is-ready', d.done === d.total);
+    const sc = $('#stickyCount'), sl = $('#stickyLabel');
+    if (sc) sc.textContent = d.done + '/' + d.total;
+    if (sl) sl.textContent = d.done === d.total ? '준비 완료' : '입력 중';
+    $$('.block[data-ck]').forEach(function (b) {
+      b.classList.toggle('is-complete', !!d.groups[b.getAttribute('data-ck')]);
+    });
+  }
 
   /* ============================================================
      샘플 프리셋
@@ -397,6 +457,9 @@
       saveDraft();
       const alert = $('#formAlert');
       alert.hidden = true;
+      const rb = $('#resumeBanner');
+      if (rb) rb.hidden = true;
+      updateReadiness();
       toast('샘플을 채웠어요 · 카드를 뽑아보세요');
       const form = $('#form');
       if (form && form.scrollIntoView) form.scrollIntoView({ behavior: 'smooth', block: 'start' });
@@ -407,16 +470,76 @@
      화면 전환
      ============================================================ */
   function setView(name) {
+    currentView = name;
     $('#viewInput').classList.toggle('is-on', name === 'input');
     $('#viewCards').classList.toggle('is-on', name === 'cards');
+    $('#viewLoading').classList.toggle('is-on', name === 'loading');
     $('#viewResult').classList.toggle('is-on', name === 'result');
     const stps = $$('#stepRail .stp');
-    const order = { input: 0, cards: 1, result: 2 };
+    const order = { input: 0, cards: 1, loading: 2, result: 2 };
     stps.forEach((s, i) => {
-      s.classList.toggle('is-on', i === order[name]);
+      const on = i === order[name];
+      s.classList.toggle('is-on', on);
       s.classList.toggle('is-done', i < order[name]);
+      if (on) s.setAttribute('aria-current', 'step'); else s.removeAttribute('aria-current');
     });
-    window.scrollTo({ top: 0, behavior: 'smooth' });
+    window.scrollTo({ top: 0, behavior: REDUCED ? 'auto' : 'smooth' });
+    const foot = $('.sitefoot');
+    if (foot) foot.hidden = name !== 'input';
+    updateSticky();
+    if (name !== 'input') {
+      const view = document.getElementById('view' + name.charAt(0).toUpperCase() + name.slice(1));
+      const h = view && view.querySelector('h1, h2');
+      if (h) {
+        try { h.setAttribute('tabindex', '-1'); h.focus({ preventScroll: true }); } catch (e) {}
+      }
+    }
+  }
+
+  /* ============================================================
+     진행 표시 — 하단 고정 CTA
+     ============================================================ */
+  let startVisible = true;
+
+  function sheetOpen() {
+    return !!document.querySelector('.sheet:not([hidden])');
+  }
+
+  function updateSticky() {
+    const el = $('#stickyCta');
+    if (!el) return;
+    const show = currentView === 'input' && !startVisible && !sheetOpen() && window.scrollY > 260;
+    el.classList.toggle('is-shown', show);
+    el.setAttribute('aria-hidden', show ? 'false' : 'true');
+    document.body.classList.toggle('is-sticky', show);
+  }
+
+  function initSticky() {
+    const btn = $('#startBtn'), el = $('#stickyCta'), go = $('#stickyGo');
+    if (!el || !btn) return;
+    if ('IntersectionObserver' in window) {
+      const io = new IntersectionObserver(function (entries) {
+        startVisible = entries[0].isIntersecting;
+        updateSticky();
+      }, { rootMargin: '0px 0px -40px 0px', threshold: 0 });
+      io.observe(btn);
+    } else {
+      startVisible = true;
+    }
+    window.addEventListener('scroll', function () {
+      if (!('IntersectionObserver' in window)) {
+        const r = btn.getBoundingClientRect();
+        startVisible = r.top < window.innerHeight && r.bottom > 0;
+      }
+      updateSticky();
+    }, { passive: true });
+    window.addEventListener('resize', updateSticky);
+    if (go) {
+      go.addEventListener('click', function () {
+        const f = $('#form');
+        if (f && f.requestSubmit) f.requestSubmit();
+      });
+    }
   }
 
   /* ============================================================
@@ -465,9 +588,64 @@
     $('#deck').classList.add('is-locked');
     analysisCard = card;
     setTimeout(function () {
+      runReading();
+    }, 950);
+  }
+
+  function luckyPick() {
+    if (picked) return;
+    const cards = $$('#deck .tcard');
+    if (!cards.length) return;
+    const i = Math.floor(Math.random() * cards.length);
+    cards.forEach(function (el, j) { el.classList.toggle('is-lucky', j === i); });
+    const deck = $('#deck');
+    deck.classList.add('is-picking');
+    toast('카드가 한 장을 골랐어요');
+    setTimeout(function () {
+      deck.classList.remove('is-picking');
+      chooseCard(i, cards[i]);
+    }, 900);
+  }
+
+  /* ============================================================
+     리딩 진행 화면
+     ============================================================ */
+  let loadTimers = [];
+
+  function clearLoadTimers() {
+    loadTimers.forEach(function (t) { clearTimeout(t); });
+    loadTimers = [];
+  }
+
+  function startLoadSeq(done) {
+    clearLoadTimers();
+    const steps = $$('#loadSteps li');
+    const bar = $('#loadBar');
+    steps.forEach(function (s) { s.classList.remove('is-run', 'is-done'); });
+    if (bar) bar.style.width = '0%';
+    const marks = [0, 430, 880, 1330];
+    marks.forEach(function (ms, i) {
+      loadTimers.push(setTimeout(function () {
+        steps.forEach(function (s, j) {
+          s.classList.toggle('is-run', j === i);
+          s.classList.toggle('is-done', j < i);
+        });
+        if (bar) bar.style.width = Math.round(((i + 1) / steps.length) * 100) + '%';
+      }, ms));
+    });
+    loadTimers.push(setTimeout(function () {
+      steps.forEach(function (s) { s.classList.remove('is-run'); s.classList.add('is-done'); });
+      if (bar) bar.style.width = '100%';
+      done();
+    }, 1850));
+  }
+
+  function runReading() {
+    setView('loading');
+    startLoadSeq(function () {
       renderResult();
       setView('result');
-    }, 950);
+    });
   }
 
   /* ============================================================
@@ -561,27 +739,124 @@
       ).join('') + '</ol></div>';
   }
 
-  function lockedHTML() {
-    return '<div class="locked-card" id="lockedCard">' +
-      '<div class="lock-preview" aria-hidden="true">' +
-        '<div class="lp-h"></div><div class="lp-t"></div><div class="lp-t"></div><div class="lp-t"></div>' +
-        '<div class="lp-box"></div><div class="lp-t"></div><div class="lp-t"></div><div class="lp-box"></div>' +
-        '<div class="lp-t"></div><div class="lp-t"></div><div class="lp-t"></div>' +
-      '</div>' +
-      '<div class="lock-veil">' +
-        '<span class="lock-ic">✦</span>' +
-        '<h3>풀 리포트</h3>' +
-        '<p>사주 오행 궁합 &amp; 연락 운 시기<br>카톡 말투 심리 분석<br>애착유형별 방어기제 · 맞춤 답장 3종</p>' +
-        '<button type="button" class="cta small" id="unlockBtn">풀 리포트 열기 <span class="mono">FREE TEST</span></button>' +
-        '<p class="lock-note">테스트 기간이라 결제 없이 전체가 열려요.</p>' +
-      '</div>' +
-    '</div>';
+  /* ============================================================
+     심층 리딩 티저 (프리미엄 레이어 · 결제 없음)
+     ============================================================ */
+  function premiumHTML() {
+    const cards = PREMIUM_ITEMS.map(function (it) {
+      return '<button type="button" class="pcard" data-premium="' + it.id + '">' +
+        '<span class="pcard-top"><span class="pcard-kind">' + esc(it.kind) + '</span>' +
+          '<span class="pcard-price">' + it.price.toLocaleString('ko-KR') + '원<em>출시 예정</em></span></span>' +
+        '<b class="pcard-name">' + esc(it.name) + '</b>' +
+        '<span class="pcard-line">' + esc(it.line) + '</span>' +
+        '<span class="pcard-more">미리보기 →</span>' +
+      '</button>';
+    }).join('');
+    return '<section class="premium" id="premium">' +
+      '<div class="premium-head"><div>' +
+        '<p class="sec-label">DEEP READING</p>' +
+        '<h3 class="premium-h">더 깊이 보고 싶다면</h3></div>' +
+        '<span class="soon">준비 중</span></div>' +
+      '<p class="premium-sub">지금 리포트는 <b>전부 무료</b>예요. 아래 심층 리딩은 맞춤 제작으로 준비 중이고, 지금은 미리보기만 열려 있어요.</p>' +
+      '<div class="pcards">' + cards + '</div>' +
+      '<p class="premium-note">결제 기능은 아직 없어요 · 출시되면 이 화면에서 안내할게요</p>' +
+    '</section>';
+  }
+
+  function premiumPreview(a, id) {
+    const w1 = a.windows[0], w2 = a.windows[1];
+    const dt = function (w) {
+      return w ? (w.d.getMonth() + 1) + '/' + w.d.getDate() + '(' + WD[w.d.getDay()] + ') ' + TIME_OF[a.targetEl] : '다음 창 계산 중';
+    };
+    if (id === 'kakao-timing') {
+      return [
+        '<b>' + dt(w1) + '</b> — 보내기 좋은 첫 번째 창',
+        '<b>' + dt(w2) + '</b> — 답이 없을 때만 쓰는 두 번째 창',
+        '<b>피해야 할 시간</b> — 밤 11시 이후 · ' + esc(ATYPES[state.exType].name) + '에게는 특히',
+        '<b>2차 연락 규칙</b> — 첫 연락 후 48시간, 딱 한 번'
+      ];
+    }
+    if (id === 'reply-script') {
+      return [
+        '<b>1턴</b> — ' + esc(a.replies[0].label) + '로 받아주고, 질문은 하나만',
+        '<b>2턴</b> — “ㅇㅇ”처럼 짧게 답했을 때 대화를 여는 한 문장',
+        '<b>3턴</b> — 만남을 제안해도 되는 신호와 타이밍',
+        '<b>금지 표현</b> — 이 조합에서 관계를 닫는 말 5가지'
+      ];
+    }
+    return [
+      '<b>D+3</b> — ' + dt(w1) + '에 한 번',
+      '<b>D+14</b> — 기다리는 구간, 대신 준비할 것',
+      '<b>D+30</b> — 답이 없을 때 정리하는 문장',
+      '<b>재회 후</b> — 같은 자리로 돌아가지 않는 규칙 5가지'
+    ];
+  }
+
+  function premiumSheetHTML(it) {
+    const wishes = store.get('rt.v1.wishlist', []);
+    const notified = (Array.isArray(wishes) ? wishes : []).indexOf(it.id) !== -1;
+    const cfg = DASIURI_PREMIUM_CONFIG;
+    let cta;
+    if (cfg.enabled && cfg.checkoutUrl) {
+      cta = '<a class="cta small pm-cta" id="pmBuy" href="' + esc(cfg.checkoutUrl) + '" target="_blank" rel="noopener">' + esc(it.name) + ' 열기</a>';
+    } else {
+      cta = '<button type="button" class="cta small pm-cta" id="pmNotify" data-id="' + it.id + '"' + (notified ? ' disabled' : '') + '>' +
+        (notified ? '신청됨 · 이 기기에 저장' : '출시 알림 신청') + '</button>';
+    }
+    return '<p class="mono tiny" style="color:var(--gold);letter-spacing:.24em">' + esc(it.kind) + ' · DEEP READING</p>' +
+      '<h2 id="pmTitle">' + esc(it.name) + '</h2>' +
+      '<div class="pm-price"><b>' + it.price.toLocaleString('ko-KR') + '원</b><span>출시 예정 · 결제 없음</span></div>' +
+      '<p class="pm-desc">' + esc(it.desc) + '</p>' +
+      '<ul class="pm-list">' + it.includes.map(function (x) { return '<li>' + esc(x) + '</li>'; }).join('') + '</ul>' +
+      '<div class="pm-lock"><div class="pm-lock-in">' +
+        premiumPreview(analysis, it.id).map(function (p) { return '<p>' + p + '</p>'; }).join('') +
+      '</div><div class="pm-lock-veil"><span>✦</span>PREVIEW</div></div>' +
+      cta +
+      '<p class="pm-note" id="pmNote">' + (notified
+        ? '출시 알림을 이 기기에 적어뒀어요. 실제 발송은 준비가 끝나면 연결돼요.'
+        : '지금은 결제가 일어나지 않아요. 신청은 이 기기에만 저장되고, 실제 알림 발송은 준비 중이에요.') + '</p>';
+  }
+
+  function openPremium(id) {
+    if (!analysis) return;
+    const it = PREMIUM_BY_ID[id];
+    if (!it) return;
+    const body = $('#premiumBody');
+    if (!body) return;
+    body.innerHTML = premiumSheetHTML(it);
+    showSheet('premiumSheet');
+  }
+
+  function notifyPremium(id) {
+    const wishes = store.get('rt.v1.wishlist', []);
+    const arr = Array.isArray(wishes) ? wishes : [];
+    if (arr.indexOf(id) === -1) arr.unshift(id);
+    store.set('rt.v1.wishlist', arr.slice(0, 20));
+    const btn = $('#pmNotify');
+    if (btn) { btn.textContent = '신청됨 · 이 기기에 저장'; btn.disabled = true; }
+    const note = $('#pmNote');
+    if (note) note.textContent = '출시 알림을 이 기기에 적어뒀어요. 실제 발송은 준비가 끝나면 연결돼요.';
+    toast('출시 알림을 이 기기에 적어뒀어요');
+  }
+
+  function exposePremium() {
+    try {
+      window.DASIURI_PREMIUM_CONFIG = DASIURI_PREMIUM_CONFIG;
+      window.DASIURI_PREMIUM = {
+        config: DASIURI_PREMIUM_CONFIG,
+        items: PREMIUM_ITEMS,
+        open: openPremium,
+        notify: notifyPremium,
+        ready: function () { return !!DASIURI_PREMIUM_CONFIG.enabled; }
+      };
+    } catch (e) {}
   }
 
   function elBars(counts) {
     return '<div class="el-bars">' + ELEMENTS.map((e) => {
       const n = counts[e];
-      const h = Math.round((n / 6) * 100);
+      /* 6칸 중 최대 4칸까지 차므로 4를 기준으로 시각화(0은 비움) */
+      const h = n === 0 ? 0 : Math.max(12, Math.round((n / 4) * 100));
       return '<div class="el">' +
         '<div class="el-name" style="color:' + EL_COLOR[e] + '">' + e + '</div>' +
         '<div class="el-track"><div class="el-fill" data-h="' + h + '" style="height:0%;background:linear-gradient(180deg,' + EL_COLOR[e] + ',#D9AFB0)"></div></div>' +
@@ -729,8 +1004,59 @@
         '<div class="next-item"><span class="next-d">D+14</span><span class="next-t">' + d14 + '</span></div>' +
         '<div class="next-item"><span class="next-d">D+30</span><span class="next-t">' + d30 + '</span></div>' +
       '</div>' +
-      '<p class="body" style="margin-top:14px">이 리포트는 타로·사주·애착유형을 조합한 <b>테스트용 해석</b>이에요. 결론은 언제나 당신의 몫이에요.</p>' +
+      '<p class="body" style="margin-top:14px">이 리포트는 타로·사주·애착유형을 조합한 <b>참고용 해석</b>이에요. 결론은 언제나 당신의 몫이에요.</p>' +
     '</article>';
+  }
+
+  function summaryHTML(a) {
+    const w = a.windows[0];
+    const dateStr = w ? (w.d.getMonth() + 1) + '/' + w.d.getDate() + '(' + WD[w.d.getDay()] + ')' : '';
+    const canShare = !!navigator.share;
+    return '<div class="sharecard" id="shareCard">' +
+      '<div class="sharecard-top"><p class="sec-label">ONE-LINE SUMMARY</p>' +
+        '<span class="mono tiny muted">' + a.temp + '% · ' + esc(a.band.band) + '</span></div>' +
+      '<p class="sharecard-quote">' + esc(a.mind[0] || a.combo.mind) + '</p>' +
+      '<div class="sharecard-meta">' +
+        '<span>' + esc(a.card.ko) + ' · ' + esc(a.card.key) + '</span>' +
+        '<span>' + esc(ATYPES[state.meType].name) + ' × ' + esc(ATYPES[state.exType].name) + '</span>' +
+        (dateStr ? '<span>연락 운 ' + dateStr + '</span>' : '') +
+      '</div>' +
+      '<div class="share-btns">' +
+        '<button type="button" class="copy-btn primary" id="shareBtn">공유하기</button>' +
+        '<button type="button" class="copy-btn" id="summaryCopyBtn">요약 복사</button>' +
+      '</div>' +
+      '<p class="share-note">' + (canShare ? '카톡·메시지로 바로 보낼 수 있어요' : '공유 문구를 복사해 어디든 붙여넣을 수 있어요') + '</p>' +
+    '</div>';
+  }
+
+  function summaryText(a, withUrl) {
+    const w = a.windows[0];
+    const lines = [
+      '✦ 다시, 우리 — 재회 리딩',
+      '재회 온도 ' + a.temp + '% · ' + a.band.band,
+      '카드 · ' + a.card.ko + ' (' + a.card.en + ') — ' + a.card.key,
+      '조합 · ' + ATYPES[state.meType].name + ' × ' + ATYPES[state.exType].name,
+      '한 줄 · ' + (a.mind[0] || a.combo.mind),
+      (w ? '다음 연락 운 · ' + (w.d.getMonth() + 1) + '/' + w.d.getDate() + '(' + WD[w.d.getDay()] + ') ' + TIME_OF[a.targetEl] : ''),
+      '추천 답장 · ' + a.replies[0].text
+    ];
+    if (withUrl !== false) lines.push(CANON);
+    return lines.filter(Boolean).join('\n');
+  }
+
+  async function shareResult() {
+    if (!analysis) return;
+    const text = summaryText(analysis, false);
+    if (navigator.share) {
+      try {
+        await navigator.share({ title: SHARE_TITLE, text: text, url: CANON });
+        toast('공유 창을 열었어요');
+        return;
+      } catch (e) {
+        if (e && e.name === 'AbortError') return;
+      }
+    }
+    copyThen(text + '\n' + CANON, '공유 문구를 복사했어요 · 카톡에 붙여넣기 해주세요');
   }
 
   function renderResult(save) {
@@ -742,18 +1068,30 @@
     $('#resultBody').innerHTML =
       '<div class="res-head">' +
         '<p class="eyebrow">YOUR READING</p>' +
-        '<h2 class="display">두 사람의 지금</h2>' +
+        '<h2 class="display" id="resultTitle">두 사람의 지금</h2>' +
         '<div class="res-date">' + dateLabel + ' · ' + esc(state.reason) + ' · ' + esc(state.gap) + '</div>' +
       '</div>' +
+      summaryHTML(a) +
       gaugeHTML(a) + cardShowHTML(a) + comboHTML(a) + mindHTML(a) +
-      lockedHTML() +
-      '<section class="report" id="report" hidden>' +
+      '<section class="report is-in" id="report">' +
         sectionSaju(a) + sectionTalk(a) + sectionAttach(a) + sectionReplies(a) + sectionNext(a) +
         '<p class="fine">입력한 값은 이 기기에만 저장돼요 · 다시 열면 최근 분석에서 볼 수 있어요</p>' +
-      '</section>';
+      '</section>' +
+      premiumHTML(a);
 
     animateGauge(a.temp);
+    revealFills();
     if (save !== false) saveAnalysis(a);
+  }
+
+  function revealFills() {
+    requestAnimationFrame(function () {
+      requestAnimationFrame(function () {
+        $$('.el-fill').forEach(function (f) {
+          f.style.height = (f.getAttribute('data-h') || 0) + '%';
+        });
+      });
+    });
   }
 
   function animateGauge(temp) {
@@ -780,23 +1118,7 @@
     }
   }
 
-  function unlockReport() {
-    const lock = $('#lockedCard');
-    const rep = $('#report');
-    if (lock) lock.style.display = 'none';
-    if (rep) {
-      rep.hidden = false;
-      rep.classList.add('is-in');
-      requestAnimationFrame(function () {
-        $$('.el-fill').forEach(function (f) {
-          f.style.height = (f.getAttribute('data-h') || 0) + '%';
-        });
-      });
-      setTimeout(function () {
-        rep.scrollIntoView({ behavior: 'smooth', block: 'start' });
-      }, 80);
-    }
-  }
+  /* (v2) 풀 리포트는 무료로 바로 열립니다 — 잠금 게이트는 심층 리딩 티저로 이동 */
 
   /* ============================================================
      최근 분석 저장
@@ -916,11 +1238,14 @@
     if (!s) return;
     s.hidden = false;
     document.body.style.overflow = 'hidden';
+    document.body.classList.add('sheet-open');
+    updateSticky();
   }
   function hideSheets() {
-    $('#quizSheet').hidden = true;
-    $('#historySheet').hidden = true;
+    $$('.sheet').forEach(function (s) { s.hidden = true; });
     document.body.style.overflow = '';
+    document.body.classList.remove('sheet-open');
+    updateSticky();
   }
 
   let toastTimer = null;
@@ -932,27 +1257,75 @@
     toastTimer = setTimeout(function () { t.classList.remove('is-on'); }, 2100);
   }
 
-  async function copyText(text) {
+  /* ============================================================
+     복사 — 유튜브/카톡 인앱 브라우저 대응 3단계
+     1) navigator.clipboard  2) textarea + execCommand  3) 수동 복사 시트
+     ============================================================ */
+  function legacyCopy(text) {
+    let ok = false;
+    let ta = null;
+    let sel = null;
+    let saved = null;
     try {
-      if (navigator.clipboard && navigator.clipboard.writeText) {
-        await navigator.clipboard.writeText(text);
-        return true;
-      }
+      sel = document.getSelection();
+      saved = sel && sel.rangeCount ? sel.getRangeAt(0) : null;
     } catch (e) {}
     try {
-      const ta = document.createElement('textarea');
+      ta = document.createElement('textarea');
       ta.value = text;
       ta.setAttribute('readonly', '');
-      ta.style.position = 'fixed';
-      ta.style.top = '-1000px';
-      ta.style.fontSize = '16px';
+      ta.setAttribute('aria-hidden', 'true');
+      ta.style.cssText = 'position:fixed;top:0;left:0;width:1px;height:1px;padding:0;border:0;outline:0;opacity:0;font-size:16px;z-index:-1;';
       document.body.appendChild(ta);
+      ta.focus({ preventScroll: true });
       ta.select();
       ta.setSelectionRange(0, text.length);
-      const ok = document.execCommand('copy');
-      document.body.removeChild(ta);
-      return ok;
-    } catch (e) { return false; }
+      ok = document.execCommand('copy');
+    } catch (e) {
+      ok = false;
+    }
+    try { if (ta && ta.parentNode) ta.parentNode.removeChild(ta); } catch (e) {}
+    try { if (saved && sel) { sel.removeAllRanges(); sel.addRange(saved); } } catch (e) {}
+    return ok;
+  }
+
+  async function copyText(text) {
+    const t = String(text == null ? '' : text);
+    if (!t) return false;
+    if (navigator.clipboard && navigator.clipboard.writeText && window.isSecureContext) {
+      try {
+        await navigator.clipboard.writeText(t);
+        return true;
+      } catch (e) {}
+    }
+    if (legacyCopy(t)) return true;
+    /* 마지막 시도 — 포커스가 풀렸을 수 있어 한 번 더 */
+    try { return legacyCopy(t); } catch (e) { return false; }
+  }
+
+  async function copyThen(text, okMsg, failMsg) {
+    const ok = await copyText(text);
+    if (ok) {
+      toast(okMsg || '복사했어요');
+      return true;
+    }
+    openCopySheet(text);
+    toast(failMsg || '자동 복사가 막혀 있어요 · 길게 눌러 복사해 주세요');
+    return false;
+  }
+
+  function openCopySheet(text) {
+    const ta = $('#copyArea');
+    if (!ta) return;
+    ta.value = text;
+    showSheet('copySheet');
+    setTimeout(function () {
+      try {
+        ta.focus({ preventScroll: true });
+        ta.select();
+        ta.setSelectionRange(0, ta.value.length);
+      } catch (e) {}
+    }, 280);
   }
 
   function selectNode(node) {
@@ -987,7 +1360,21 @@
     if (miss.length) {
       alert.hidden = false;
       alert.textContent = '조금만 더 알려주세요 — ' + miss.join(', ');
-      alert.scrollIntoView({ behavior: 'smooth', block: 'center' });
+      alert.scrollIntoView({ behavior: REDUCED ? 'auto' : 'smooth', block: 'center' });
+      const focusMap = {
+        '나의 생년월일': '#meBirth',
+        '전남친 생년월일 (모르면 체크)': '#exBirth',
+        '이별 사유': '#reasonChips .chip',
+        '헤어진 기간': '#gapChips .chip',
+        '나의 애착유형': '#meTypes .atype',
+        '전남친 애착유형': '#exTypes .atype',
+        '마지막 카톡': '#msg'
+      };
+      const target = focusMap[miss[0]];
+      const el = target ? document.querySelector(target) : null;
+      if (el) {
+        setTimeout(function () { try { el.focus({ preventScroll: true }); } catch (err) {} }, 260);
+      }
       return;
     }
     alert.hidden = true;
@@ -1062,14 +1449,16 @@
     $('#againBtn').addEventListener('click', function () { renderDeck(); setView('cards'); });
 
     $('#resultBody').addEventListener('click', function (e) {
-      const ub = e.target.closest('#unlockBtn');
-      if (ub) { unlockReport(); return; }
-      const cb = e.target.closest('.copy-btn');
+      const pre = e.target.closest('[data-premium]');
+      if (pre) { openPremium(pre.getAttribute('data-premium')); return; }
+      const shareB = e.target.closest('#shareBtn');
+      if (shareB) { shareResult(); return; }
+      const sumB = e.target.closest('#summaryCopyBtn');
+      if (sumB && analysis) { copyThen(summaryText(analysis), '요약을 복사했어요'); return; }
+      const cb = e.target.closest('.copy-btn[data-copy]');
       if (cb && analysis) {
         const i = +cb.getAttribute('data-copy');
         const text = analysis.replies[i].text;
-        const reply = cb.closest('.reply');
-        const node = reply ? reply.querySelector('.reply-text') : null;
         copyText(text).then(function (ok) {
           const old = cb.textContent;
           if (ok) {
@@ -1077,9 +1466,9 @@
             cb.classList.add('is-done');
             toast('답장을 복사했어요');
           } else {
-            if (node) selectNode(node);
             cb.textContent = '길게 눌러 복사';
-            toast('문장을 길게 눌러 복사해 주세요');
+            openCopySheet(text);
+            toast('자동 복사가 막혀 있어요 · 길게 눌러 주세요');
           }
           setTimeout(function () { cb.textContent = old; cb.classList.remove('is-done'); }, 1900);
         });
@@ -1090,12 +1479,78 @@
       const s = document.getElementById(id);
       s.addEventListener('click', function (e) { if (e.target === s) hideSheets(); });
     });
+
+    const lp = $('#luckyPick');
+    if (lp) lp.addEventListener('click', luckyPick);
+
+    const pc = $('#premiumClose');
+    if (pc) pc.addEventListener('click', hideSheets);
+    const cc = $('#copyClose');
+    if (cc) cc.addEventListener('click', hideSheets);
+    const cr = $('#copyRetry');
+    if (cr) cr.addEventListener('click', function () {
+      const ta = $('#copyArea');
+      if (!ta) return;
+      copyText(ta.value).then(function (ok) {
+        if (ok) { hideSheets(); toast('복사했어요'); }
+        else toast('이번에도 막혔어요 · 문장을 길게 눌러 주세요');
+      });
+    });
+    const pbody = $('#premiumBody');
+    if (pbody) pbody.addEventListener('click', function (e) {
+      const nb = e.target.closest('#pmNotify');
+      if (nb) notifyPremium(nb.getAttribute('data-id'));
+    });
+
     document.addEventListener('keydown', function (e) { if (e.key === 'Escape') hideSheets(); });
+  }
+
+  /* ============================================================
+     이어서 하기 · 인앱 브라우저 안내
+     ============================================================ */
+  function initResume() {
+    const banner = $('#resumeBanner');
+    if (!banner) return;
+    const has = !!(state.meBirth || state.exBirth || state.reason || state.gap ||
+      state.meType || state.exType || (state.msg || '').trim());
+    if (!has) { banner.hidden = true; return; }
+    banner.hidden = false;
+    const go = $('#resumeGo'), reset = $('#resumeReset');
+    if (go) go.addEventListener('click', function () {
+      banner.hidden = true;
+      const f = $('#form');
+      if (f && f.scrollIntoView) f.scrollIntoView({ behavior: REDUCED ? 'auto' : 'smooth', block: 'start' });
+    });
+    if (reset) reset.addEventListener('click', function () {
+      Object.keys(state).forEach(function (k) { state[k] = k === 'noEx' ? false : ''; });
+      saveDraft();
+      syncForm();
+      banner.hidden = true;
+      toast('새로 시작할게요');
+    });
+  }
+
+  function initWebviewTip() {
+    const tip = $('#webviewTip');
+    if (!tip || !IS_INAPP) return;
+    if (sget.get('rt.v1.tipclosed', false)) return;
+    tip.hidden = false;
+    const x = $('#webviewTipClose');
+    if (x) x.addEventListener('click', function () {
+      tip.hidden = true;
+      sget.set('rt.v1.tipclosed', true);
+      setTimeout(updateSticky, 60);
+    });
   }
 
   function init() {
     bind();
     initPresets();
+    initResume();
+    initWebviewTip();
+    initSticky();
+    updateReadiness();
+    exposePremium();
     const today = new Date();
     const iso = today.getFullYear() + '-' + pad(today.getMonth() + 1) + '-' + pad(today.getDate());
     ['meBirth', 'exBirth'].forEach(function (id) {
@@ -1118,7 +1573,10 @@
         sajuOf: sajuOf, compatOf: compatOf, analyzeMsg: analyzeMsg,
         jdn: jdn, buildAnalysis: buildAnalysis, state: state,
         setCard: function (c) { analysisCard = c; },
-        cards: CARDS, combos: COMBOS, atypes: ATYPES, replies: REPLIES
+        cards: CARDS, combos: COMBOS, atypes: ATYPES, replies: REPLIES,
+        premium: PREMIUM_ITEMS, premiumConfig: DASIURI_PREMIUM_CONFIG,
+        summaryText: summaryText, openPremium: openPremium,
+        copyText: copyText, setView: setView
       };
     }
   } catch (e) {}
